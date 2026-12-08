@@ -1,0 +1,86 @@
+name: Build Virtual Companion Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set up Java JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Dependencies
+        run: npm ci || npm install
+
+      - name: Generate PWA & Android Assets + Build Web App
+        run: |
+          node generate-icons.cjs
+          npm run build
+
+      - name: Sync Capacitor Android Project
+        run: npx cap sync android
+
+      - name: Read App Version
+        id: version
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          echo "app_version=$APP_VERSION" >> $GITHUB_OUTPUT
+          echo "tag=v${APP_VERSION}-build.${{ github.run_number }}" >> $GITHUB_OUTPUT
+
+      - name: Build Android Debug APK
+        working-directory: ./android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare Release APK Filename
+        run: |
+          mkdir -p apk-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk "apk-output/Virtual-Companion-v${{ steps.version.outputs.app_version }}-debug.apk"
+
+      - name: Upload APK to GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Virtual-Companion-APK
+          path: apk-output/*.apk
+          retention-days: 30
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Virtual Companion ${{ steps.version.outputs.tag }}
+          body: |
+            Automated Android Debug APK build for **Virtual Companion** (`v${{ steps.version.outputs.app_version }}`).
+
+            ### How to Install on Your Android Phone:
+            1. Download `Virtual-Companion-v${{ steps.version.outputs.app_version }}-debug.apk` below.
+            2. Open the downloaded `.apk` file and allow **"Install from unknown sources"** if prompted.
+            3. Open **Virtual Companion**, tap **Settings**, and enter either:
+               - Your **Gemini API Key** (for direct standalone voice mode), OR
+               - Your hosted **Server URL** (if using an Express backend).
+          files: apk-output/*.apk
+          draft: false
+          prerelease: false
